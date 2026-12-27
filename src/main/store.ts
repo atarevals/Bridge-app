@@ -5,6 +5,7 @@ import { dirname } from 'node:path'
 import type { AppState, Settings } from '../shared/types'
 import { isWarp, isWarpConfig } from './warp'
 import { newWayServer } from './ways'
+import { linkToXray } from './xray'
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: 'per-app',
@@ -76,6 +77,15 @@ export class Store {
       }
       // "Free, auto" was renamed "Auto connection" after 0.9.16.
       for (const s of servers) if (s.protocol === 'autofree' && s.name === 'Free, auto') s.name = s.server = 'Auto connection'
+      // SOCKS5 servers saved before Xray could run them, so their core can be chosen without adding them again.
+      for (const s of servers) {
+        if (s.protocol !== 'socks' || s.xray || s.outbound.version !== '5') continue
+        try {
+          s.xray = linkToXray(s.link)
+        } catch {
+          // It stays on sing-box; one odd link must not cost the whole saved state.
+        }
+      }
       return { ...empty, ...saved, servers, selectedServerId, settings }
     } catch {
       // Keep the broken file for inspection and start fresh.
