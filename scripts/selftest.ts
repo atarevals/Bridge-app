@@ -7,7 +7,7 @@ import { tmpdir, type NetworkInterfaceInfo } from 'node:os'
 import { join } from 'node:path'
 import { describeLink, extractLinks, parseLink } from '../src/main/parser'
 import { pastedSocks } from '../src/main/socks'
-import { buildConfig, buildTestConfig, serverTag } from '../src/main/config'
+import { buildConfig, buildTestConfig, processPathRegex, serverTag } from '../src/main/config'
 import { appSlots, buildPerAppConfig, perAppName } from '../src/main/perapp'
 import { usageFromNames } from '../src/main/subscription'
 import { isNewer } from '../src/shared/version'
@@ -364,6 +364,35 @@ check('Per-App config without TUN', redirected)
     if (got === want) ok(`app match survives updates: ${path.split('\\').pop()}`)
     else fail(`perAppName(${path})`, got)
   }
+
+  // A rule can be a folder (its path ends in \) or a program without .exe, like FiveM's own FiveM_ROSLauncher.
+  const rule = (path: string, action: AppRule['action'] = 'proxy'): AppRule => ({ id: path, name: path, path, action, enabled: true })
+  const matches = (path: string, program: string) => new RegExp(processPathRegex(path).replace('(?i)', ''), 'i').test(program)
+  const launcher = 'E:\\FiveM\\FiveM.app\\data\\cache\\subprocess\\FiveM_ROSLauncher'
+  const wrong = [
+    ['E:\\FiveM\\', launcher, true],
+    ['E:\\FiveM\\', 'e:\\fivem\\FiveM.exe', true],
+    ['E:\\FiveM\\', 'E:\\FiveM2\\FiveM.exe', false],
+    ['E:\\FiveM\\', 'D:\\E\\FiveM\\FiveM.exe', false],
+    ['E:\\Game 1.2.3\\', 'E:\\Game 1.2.3\\a\\b', true],
+    ['E:\\Game 1.2.3\\', 'E:\\Game 9.9.9\\a\\b', false],
+    ['E:\\', launcher, true],
+    [launcher, launcher, true],
+    [launcher, `${launcher}.exe`, false]
+  ].filter(([path, program, want]) => matches(path as string, program as string) !== want)
+  if (!wrong.length) ok('a folder covers every program inside it, with or without .exe, and nothing beside it')
+  else fail('folder rules', JSON.stringify(wrong))
+  const folderNames = ['E:\\FiveM\\', 'C:\\1.2.3\\', 'E:\\Game 1.2.3\\'].filter((p) => perAppName(p) !== p)
+  if (!folderNames.length) ok('the Per-App driver gets a folder whole, never cut at a version number')
+  else fail('perAppName of a folder', folderNames.join())
+  check('folder rules', buildConfig({ server: profiles[0], settings: { ...settings, mode: 'per-app' }, appRules: [rule('E:\\FiveM\\'), rule(launcher, 'direct')], clashApi: { port: 19090, secret: 'x' }, appRulesDir: join(dir, 'app-rules') }))
+  const inFolder = (rules: AppRule[]) =>
+    (buildPerAppConfig({ ports: [19101], blockPort: 19102, sitesPort: 19104, user: 'u', password: 'p', rules, exclude: [] }) as { exclude: string[] }).exclude.join()
+  if (inFolder([rule('E:\\FiveM\\'), rule('e:\\fivem\\a.exe', 'direct'), rule('E:\\FiveM\\b', 'other'), rule('E:\\Else\\c.exe', 'direct')]) === 'e:\\fivem\\a.exe,E:\\FiveM\\b')
+    ok('a Direct or Other VPN program inside a folder on the VPN keeps its own route')
+  else fail('Direct inside a folder', inFolder([rule('E:\\FiveM\\'), rule('e:\\fivem\\a.exe', 'direct')]))
+  if (inFolder([rule('E:\\FiveM\\'), rule('E:\\FiveM\\sub\\', 'block'), rule('E:\\FiveM\\sub\\a.exe', 'direct')]) === '') ok('unless its folder is blocked')
+  else fail('Direct inside a blocked folder', 'let through')
 }
 
 console.log('\nIPv6 detection (the VPN adapter only gets IPv6 if the network really has it)')
